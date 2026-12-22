@@ -1,0 +1,85 @@
+---
+- name: Install Apache and PHP
+  ansible.builtin.apt:
+    name: [apache2, libapache2-mod-php, php-cli] # TODO ⑤ PHP MySQL 드라이버
+    state: present
+    lock_timeout: 180
+  notify: Restart Apache
+- name: Resolve the DB name used in the certificate
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '\sdb\.score\.test$'
+    line: "{{ db_private }} {{ db_dns }}"
+- name: Create private configuration directory
+  ansible.builtin.file:
+    path: /etc/score8
+    state: directory
+    owner: root
+    group: www-data
+    mode: '0750'
+- name: Install DB CA
+  ansible.builtin.copy:
+    content: "{{ hostvars['db01']['score_ca']['content'] | b64decode }}"
+    dest: /etc/score8/ca.pem
+    group: www-data
+    mode: '0640'
+- name: Install Vault secret
+  ansible.builtin.copy:
+    content: "{{ score_password }}"
+    dest: /etc/score8/db.pass
+    owner: root
+    group: www-data
+    mode: '0640'
+  no_log: true
+  diff: false
+- name: Install PDO configuration
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/app/connect.php"
+    dest: /etc/score8/connect.php
+    group: www-data
+    mode: '0640'
+    validate: php -l %s
+- name: Create separate document root
+  ansible.builtin.file:
+    path: /var/www/score8
+    state: directory
+    mode: '0755'
+- name: Install application
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/app/index.php"
+    dest: /var/www/score8/index.php
+    mode: '0644'
+    validate: php -l %s
+- name: Bind Apache to the SSH tunnel endpoint
+  ansible.builtin.copy:
+    content: "Listen 127.0.0.1:80\n"
+    dest: /etc/apache2/ports.conf
+    mode: '0644'
+  notify: Restart Apache
+- name: Install virtual host
+  ansible.builtin.template:
+    src: score.conf.j2
+    dest: /etc/apache2/sites-available/score.conf
+    mode: '0644'
+  notify: Restart Apache
+- name: Disable default virtual host
+  ansible.builtin.file:
+    path: /etc/apache2/sites-enabled/000-default.conf
+    state: absent
+  notify: Restart Apache
+- name: Enable application virtual host
+  ansible.builtin.file:
+    src: /etc/apache2/sites-available/score.conf
+    dest: /etc/apache2/sites-enabled/score.conf
+    state: link
+  notify: Restart Apache
+- name: Check virtual host configuration
+  ansible.builtin.command: apache2ctl configtest
+  changed_when: false
+- name: Apply Apache changes before probes
+  ansible.builtin.meta: flush_handlers
+- name: Ensure Apache is enabled
+  ansible.builtin.service:
+    name: apache2
+    enabled: true
+    state: started

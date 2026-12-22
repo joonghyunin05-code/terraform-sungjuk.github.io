@@ -1,0 +1,6 @@
+[mysqld]
+bind-address={{ db_private }}
+require_secure_transport=1 # TODO ③ 보안 전송 명시
+ssl_ca=/var/lib/mysql/score-ca.pem
+ssl_cert=/var/lib/mysql/score-server.pem
+ssl_key=/var/lib/mysql/score-server.key

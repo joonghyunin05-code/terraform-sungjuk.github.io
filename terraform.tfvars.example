@@ -1,0 +1,4 @@
+lab_id = "nova01"
+admin_cidr = "203.0.113.12/32"
+vm_size = "Standard_B2als_v2"
+public_key = "~/.ssh/score8.pub"

@@ -1,0 +1,11 @@
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+.run/
+crash.log
+.venv/
+vault.yml
+collections/
+__pycache__/
+.secret.*

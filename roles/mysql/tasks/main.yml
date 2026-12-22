@@ -1,0 +1,96 @@
+---
+- name: Install MySQL and its Python driver
+  ansible.builtin.apt:
+    name: [mysql-server, python3-pymysql]
+    state: present
+    lock_timeout: 180
+- name: Ensure MySQL is running
+  ansible.builtin.service:
+    name: mysql
+    enabled: true
+    state: started
+- name: Protect CA directory
+  ansible.builtin.file:
+    path: /root/score-ca
+    state: directory
+    mode: '0700'
+- name: Create lab CA
+  ansible.builtin.command:
+    cmd: openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj /CN=Score-Lab-CA -addext basicConstraints=critical,CA:TRUE -keyout ca.key -out ca.pem
+    chdir: /root/score-ca
+    creates: /root/score-ca/ca.pem
+- name: Create server key and request
+  ansible.builtin.command:
+    cmd: openssl req -newkey rsa:2048 -nodes -subj /CN={{ db_dns }} -keyout server.key -out server.csr
+    chdir: /root/score-ca
+    creates: /root/score-ca/server.csr
+- name: Set certificate identity
+  ansible.builtin.copy:
+    dest: /root/score-ca/ext
+    mode: '0600'
+    content: |
+      subjectAltName=DNS:{{ db_dns }},IP:{{ db_private }}
+      extendedKeyUsage=serverAuth
+      basicConstraints=CA:FALSE
+- name: Sign server certificate once
+  ansible.builtin.command:
+    cmd: openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 180 -extfile ext -out server.pem
+    chdir: /root/score-ca
+    creates: /root/score-ca/server.pem
+- name: Check server certificate
+  ansible.builtin.command:
+    cmd: openssl verify -CAfile ca.pem -verify_hostname {{ db_dns }} server.pem
+    chdir: /root/score-ca
+  changed_when: false
+- name: Place TLS material in the MySQL data directory
+  ansible.builtin.copy:
+    remote_src: true
+    src: "/root/score-ca/{{ item }}"
+    dest: "/var/lib/mysql/score-{{ item }}"
+    owner: mysql
+    group: mysql
+    mode: '0600'
+  loop: [ca.pem, server.pem, server.key]
+  notify: Restart MySQL
+- name: Configure MySQL listener and TLS
+  ansible.builtin.template:
+    src: score.cnf.j2
+    dest: /etc/mysql/mysql.conf.d/zz-score.cnf
+    mode: '0644'
+  notify: Restart MySQL
+- name: Apply TLS settings before creating the account
+  ansible.builtin.meta: flush_handlers
+- name: Ensure database exists
+  ansible.mysql.mysql_db:
+    login_unix_socket: /run/mysqld/mysqld.sock
+    name: sungjuk
+    encoding: utf8mb4
+    state: present
+- name: Check table
+  ansible.mysql.mysql_query:
+    login_unix_socket: /run/mysqld/mysqld.sock
+    query: SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema='sungjuk' AND table_name='score'
+  register: score_table
+  changed_when: false
+- name: Create missing table
+  ansible.builtin.command:
+    cmd: mysql --protocol=socket
+    stdin: "{{ lookup('ansible.builtin.file', playbook_dir + '/app/schema.sql') }}"
+  when: score_table.query_result[0][0].n | int == 0
+- name: Restrict the application account
+  ansible.mysql.mysql_user:
+    login_unix_socket: /run/mysqld/mysqld.sock
+    name: scoreapp
+    host: "127.0.0.1" # TODO ④ 웹 사설 IP 참조
+    plugin: caching_sha2_password
+    plugin_auth_string: "{{ score_password }}"
+    salt: "{{ score_salt }}"
+    priv: "sungjuk.score:SELECT,INSERT,UPDATE,DELETE"
+    tls_requires:
+      ssl:
+    state: present
+  no_log: true
+- name: Read public CA for the next play
+  ansible.builtin.slurp:
+    src: /root/score-ca/ca.pem
+  register: score_ca

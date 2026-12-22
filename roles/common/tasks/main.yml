@@ -1,0 +1,23 @@
+---
+- name: Wait for SSH
+  ansible.builtin.wait_for_connection:
+    timeout: 240
+- name: Wait for Ubuntu initialization
+  ansible.builtin.command: cloud-init status --wait
+  changed_when: false
+  timeout: 600
+- name: Collect facts
+  ansible.builtin.setup:
+- name: Confirm intended image and addresses
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '24.04'
+      - (web_private if inventory_hostname == 'web01' else db_private) in ansible_facts.all_ipv4_addresses
+- name: Install common packages
+  ansible.builtin.apt:
+    name: [openssl, ca-certificates, python3]
+    state: latest # TODO ② 패키지 상태
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 180

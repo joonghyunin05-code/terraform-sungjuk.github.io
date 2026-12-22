@@ -1,0 +1,30 @@
+---
+- name: Prepare both Ubuntu hosts
+  hosts: all
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - common
+
+- name: Prepare private MySQL and publish its public CA
+  hosts: dbservers
+  become: true
+  any_errors_fatal: true
+  vars_files: [vault.yml]
+  roles:
+    - mysql
+
+- name: Configure Apache and the PHP application
+  hosts: webservers
+  become: true
+  any_errors_fatal: true
+  vars_files: [vault.yml]
+  roles:
+    - web
+
+- name: Verify PHP and encrypted database connection
+  hosts: webservers
+  become: true
+  roles:
+    - verify

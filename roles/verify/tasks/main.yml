@@ -1,0 +1,45 @@
+---
+- name: Query TLS from the web server account
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/runuser
+      - -u
+      - www-data
+      - --
+      - /usr/bin/php
+      - -r
+      - >-
+        require "/etc/score8/connect.php";
+        echo $tls." ".$pdo->query("SHOW SESSION STATUS LIKE 'Ssl_version'")->fetchColumn(1);
+  register: db_tls
+  changed_when: false
+- name: Confirm encrypted session
+  ansible.builtin.assert:
+    that:
+      - "'TLSv1.' in db_tls.stdout"
+    success_msg: "{{ db_tls.stdout }}"
+- name: Read the grade list without modifying grades
+  ansible.builtin.uri:
+    url: http://127.0.0.1/
+    use_proxy: false
+    status_code: 204 # TODO ⑥ HTTP 정상 응답
+    return_content: true
+  register: grade_page
+  no_log: true
+- name: Confirm expected page
+  ansible.builtin.assert:
+    that:
+      - "'MySQL TLS' in grade_page.content"
+- name: Install explicit end-to-end test
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/tests/smoke.py"
+    dest: /usr/local/bin/score-test.py
+    mode: '0644'
+- name: Run temporary grade transaction when requested
+  ansible.builtin.command: python3 /usr/local/bin/score-test.py
+  when: test_crud | default(false) | bool
+  register: grade_test
+- name: Print test outcomes
+  ansible.builtin.debug:
+    var: grade_test.stdout_lines
+  when: test_crud | default(false) | bool
